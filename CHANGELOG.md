@@ -14,6 +14,11 @@ before bumping. See README § "Versioning & stability".
 ## [0.16.0] - Unreleased
 
 ### Added
+- Opt-in `consent` policy/version, scoped approval, regional level, opt-out
+  evidence and append-only-in-memory history types, plus reusable CLIF data and
+  rendering with consent facts and coverage axioms. Validation checks publisher
+  attestations and version/scope consistency; storage, identity, membership,
+  temporal enforcement and meaning verification remain consumer obligations.
 - Optional `reqif-archive` byte-preserving ReqIFz intake with fixed compressed,
   expanded, per-entry, count and path bounds; rejects duplicate/unsafe paths,
   symlinks, malformed metadata and CRC failures. Streaming rawzip metadata

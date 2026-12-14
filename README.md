@@ -140,6 +140,26 @@ aliases, unsafe paths, symlinks and CRC failures. Nested archives remain opaque
 attachments. A `.reqif` filename classifies a document without claiming valid
 XML: schema validation, typed mapping and edited export are still required.
 
+## Consent and CLIF
+
+Enable `consent` for `consent` and `clif`. Policies carry ordered versions,
+review attestations, notice dates, change logs and publisher-supplied meaning
+identities. `Policy::validate` checks review and patch consistency;
+`Policy::validate_record` checks version, publication and permitted scope.
+`effective_date` and `may_opt_out_on` use calendar dates. Use separate policy
+identities for distinct consent purposes, including individual-only purposes.
+
+`ConsentHistory` accepts validated records in timestamp order and exposes an
+immutable slice. The application must ensure durable append-only storage,
+verify identities, review and semantic equivalence, retain opt-out evidence,
+check membership, and evaluate actual temporal eligibility and withdrawal.
+`covers` and the exported CLIF `covers` relation express only version and
+scope matching; they do not establish present consent. CLIF uses open-world
+semantics; lack of a fact is not proof of its negation. The exporter emits
+facts and forward axioms; callers provide verified membership facts. CLIF
+`Text::render` rejects lexical characters outside the supported subset. It is
+not a CLIF parser or reasoner. No new dependencies are required.
+
 ## Revision wire schemas
 
 Generate JSON Schema from the optional canonical revision contracts:
