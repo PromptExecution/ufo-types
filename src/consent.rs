@@ -85,6 +85,57 @@ pub enum ConsentError {
     UnknownVersion,
 }
 impl Policy {
+    /// Evaluate a published version at a specific UTC instant using supplied evidence.
+    /// During its grace period, the most recent effective version supplies the approval.
+    #[allow(clippy::too_many_arguments)]
+    pub fn covers_at(
+        &self,
+        version: &Version,
+        person: &str,
+        group: Option<&str>,
+        actor: ActorKind,
+        at: DateTime<Utc>,
+        records: &[ConsentRecord],
+        opt_outs: &[OptOutRecord],
+    ) -> bool {
+        if self.validate().is_err() || person.is_empty() || actor != ActorKind::Adult {
+            return false;
+        }
+        let date = at.date_naive();
+        let Some(target_index) = self
+            .versions
+            .iter()
+            .position(|v| v.version == *version && v.published <= date)
+        else {
+            return false;
+        };
+        let Some((effective_index, effective)) =
+            self.versions.iter().enumerate().rev().find(|(_, v)| {
+                v.published <= date && v.effective_date().is_some_and(|d| d <= date)
+            })
+        else {
+            return false;
+        };
+        if effective_index > target_index {
+            return false;
+        }
+        let compatible = |a: &Version, b: &Version| a.major == b.major && a.minor == b.minor;
+        let withdrawn = |o: &OptOutRecord, approver: &str| {
+            o.timestamp <= at
+                && o.policy == self.id
+                && !o.person.is_empty()
+                && (compatible(&o.version, version) || compatible(&o.version, &effective.version))
+                && (o.person == person
+                    || o.person == approver
+                    || matches!(&o.scope, ConsentScope::Group { group: g } if !g.is_empty() && group == Some(g.as_str())))
+        };
+        records.iter().any(|r| {
+            r.timestamp <= at
+                && self.validate_record(r).is_ok()
+                && r.covers(&self.id, &effective.version, person, group, actor)
+                && !opt_outs.iter().any(|o| withdrawn(o, &r.person))
+        })
+    }
     /// Checks that evidence belongs to this policy and its permitted scope.
     pub fn validate_record(&self, record: &ConsentRecord) -> Result<(), ConsentError> {
         self.validate()?;
@@ -199,7 +250,7 @@ impl ConsentRecord {
                 || matches!(&self.scope,ConsentScope::Group{group:g} if group == Some(g.as_str())))
     }
 }
-/// Caller-supplied opt-out evidence; its effect is determined by the application.
+/// Caller-supplied withdrawal, effective at its timestamp for the specified scope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OptOutRecord {
@@ -207,6 +258,7 @@ pub struct OptOutRecord {
     pub policy: String,
     pub version: Version,
     pub timestamp: DateTime<Utc>,
+    pub scope: ConsentScope,
 }
 /// Append-only through this API. Durable append-only storage is a caller obligation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -258,8 +310,8 @@ fn lit(s: impl ToString) -> Term {
 fn var(s: &str) -> Term {
     Term::Name(s.into())
 }
-/// Exports facts and forward coverage axioms. Membership facts and temporal
-/// eligibility must be supplied by the caller; CL uses open-world semantics.
+/// Exports facts and forward approval-matching axioms, not temporal coverage.
+/// Membership facts must be supplied by the caller; CL uses open-world semantics.
 pub fn export_clif(policy: &Policy, records: &[ConsentRecord]) -> Result<Text, ConsentError> {
     policy.validate()?;
     let mut sentences = vec![atom("policy", vec![lit(&policy.id), lit(&policy.kind)])];
@@ -388,7 +440,10 @@ pub fn export_clif(policy: &Policy, records: &[ConsentRecord]) -> Result<Text, C
             variables: vars,
             body: Box::new(Sentence::Implies(
                 Box::new(Sentence::And(conditions)),
-                Box::new(atom("covers", vec![var("person"), var("p"), var("target")])),
+                Box::new(atom(
+                    "approval-matches",
+                    vec![var("person"), var("p"), var("target"), var("t")],
+                )),
             )),
         });
     }
@@ -447,7 +502,10 @@ pub fn export_clif(policy: &Policy, records: &[ConsentRecord]) -> Result<Text, C
                     ],
                 ),
             ])),
-            Box::new(atom("covers", vec![var("a"), var("p"), var("target")])),
+            Box::new(atom(
+                "approval-matches",
+                vec![var("a"), var("p"), var("target"), var("t")],
+            )),
         )),
     });
     Ok(Text { sentences })

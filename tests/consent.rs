@@ -116,7 +116,8 @@ fn clif_escape_and_export() {
     let text = export_clif(&policy(), &[record()]).unwrap().to_string();
     assert!(text.contains("consent-record"));
     assert!(text.contains("forall"));
-    assert!(text.contains("covers"));
+    assert!(text.contains("approval-matches"));
+    assert!(!text.contains("\"covers\""));
 }
 
 #[test]
@@ -173,4 +174,134 @@ fn individual_only_and_opt_out_window() {
     let mut v = v;
     v.privacy_improving = true;
     assert!(!v.may_opt_out_on(v.published));
+}
+
+#[test]
+fn historical_coverage_respects_effective_dates_and_opt_outs() {
+    let mut p = policy();
+    p.versions.truncate(1);
+    p.versions[0].privacy_improving = true;
+    let mut next = version(0);
+    next.version.minor = 1;
+    next.meaning = "new meaning".into();
+    next.published = NaiveDate::from_ymd_opt(2025, 2, 1).unwrap();
+    p.versions.push(next.clone());
+    let r = record();
+    let at = |month, day| Utc.with_ymd_and_hms(2025, month, day, 0, 0, 0).unwrap();
+    let query = |time, opt_outs: &[OptOutRecord]| {
+        p.covers_at(
+            &next.version,
+            "other",
+            Some("g"),
+            ActorKind::Adult,
+            time,
+            std::slice::from_ref(&r),
+            opt_outs,
+        )
+    };
+    assert!(!query(at(1, 31), &[])); // target is not published
+    assert!(query(at(2, 1), &[])); // prior approval during grace
+    assert!(query(at(5, 1) - chrono::Duration::seconds(1), &[]));
+    assert!(!query(at(5, 2), &[])); // new version effective, no approval
+    let withdrawal = OptOutRecord {
+        person: "other".into(),
+        policy: "notice".into(),
+        version: next.version,
+        timestamp: at(3, 1),
+        scope: ConsentScope::Individual,
+    };
+    assert!(query(at(2, 28), std::slice::from_ref(&withdrawal)));
+    assert!(!query(at(3, 1), std::slice::from_ref(&withdrawal)));
+    let family_withdrawal = OptOutRecord {
+        person: "another-adult".into(),
+        scope: ConsentScope::Group { group: "g".into() },
+        ..withdrawal
+    };
+    assert!(!query(at(3, 1), &[family_withdrawal]));
+    let mut future = r.clone();
+    future.timestamp = at(3, 2);
+    assert!(!p.covers_at(
+        &next.version,
+        "other",
+        Some("g"),
+        ActorKind::Adult,
+        at(3, 1),
+        &[future],
+        &[]
+    ));
+    p.versions[1].privacy_improving = true;
+    assert!(!p.covers_at(
+        &next.version,
+        "other",
+        Some("g"),
+        ActorKind::Adult,
+        at(2, 1),
+        &[r],
+        &[]
+    ));
+}
+
+#[test]
+fn coverage_rejects_stale_and_withdrawn_approvals_without_rewriting_history() {
+    let mut p = policy();
+    p.versions.truncate(1);
+    p.versions[0].privacy_improving = true;
+    let mut next = version(0);
+    next.version.minor = 1;
+    next.meaning = "new".into();
+    next.published = NaiveDate::from_ymd_opt(2025, 2, 1).unwrap();
+    p.versions.push(next.clone());
+    let instant = |month, day| Utc.with_ymd_and_hms(2025, month, day, 0, 0, 0).unwrap();
+    let old = record();
+    let mut new = old.clone();
+    new.version = next.version;
+    new.timestamp = instant(2, 1);
+    let withdrawal = OptOutRecord {
+        person: "adult".into(),
+        policy: "notice".into(),
+        version: next.version,
+        timestamp: instant(3, 1),
+        scope: ConsentScope::Individual,
+    };
+    let covers = |target, time, records: &[ConsentRecord], outs: &[OptOutRecord]| {
+        p.covers_at(
+            target,
+            "other",
+            Some("g"),
+            ActorKind::Adult,
+            time,
+            records,
+            outs,
+        )
+    };
+    assert!(covers(
+        &next.version,
+        instant(2, 28),
+        std::slice::from_ref(&old),
+        std::slice::from_ref(&withdrawal)
+    ));
+    assert!(!covers(
+        &next.version,
+        instant(3, 1),
+        std::slice::from_ref(&old),
+        std::slice::from_ref(&withdrawal)
+    ));
+    assert!(!covers(
+        &next.version,
+        instant(5, 2),
+        std::slice::from_ref(&new),
+        std::slice::from_ref(&withdrawal)
+    ));
+    assert!(covers(
+        &next.version,
+        instant(5, 2),
+        std::slice::from_ref(&new),
+        &[]
+    ));
+    assert!(!covers(
+        &old.version,
+        instant(5, 2),
+        std::slice::from_ref(&old),
+        &[]
+    ));
 }

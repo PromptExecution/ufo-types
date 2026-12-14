@@ -151,10 +151,15 @@ identities for distinct consent purposes, including individual-only purposes.
 
 `ConsentHistory` accepts validated records in timestamp order and exposes an
 immutable slice. The application must ensure durable append-only storage,
-verify identities, review and semantic equivalence, retain opt-out evidence,
-check membership, and evaluate actual temporal eligibility and withdrawal.
-`covers` and the exported CLIF `covers` relation express only version and
-scope matching; they do not establish present consent. CLIF uses open-world
+verify identities, review and semantic equivalence, retain complete opt-out
+evidence, and check membership. `Policy::covers_at` evaluates supplied records
+and opt-outs at a UTC instant, using the previously effective version during a
+published change's grace period. Group opt-outs apply to the supplied group;
+an approver's individual opt-out also disables their group approval. Opt-outs
+apply across patches of the same major/minor version and remain in effect even
+if a later approval exists. `ConsentRecord::covers` and the exported CLIF
+`approval-matches` relation express only version and scope matching; they do
+not establish present consent. CLIF uses open-world
 semantics; lack of a fact is not proof of its negation. The exporter emits
 facts and forward axioms; callers provide verified membership facts. CLIF
 `Text::render` rejects lexical characters outside the supported subset. It is

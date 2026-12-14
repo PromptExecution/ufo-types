@@ -16,9 +16,12 @@ before bumping. See README § "Versioning & stability".
 ### Added
 - Opt-in `consent` policy/version, scoped approval, regional level, opt-out
   evidence and append-only-in-memory history types, plus reusable CLIF data and
-  rendering with consent facts and coverage axioms. Validation checks publisher
-  attestations and version/scope consistency; storage, identity, membership,
-  temporal enforcement and meaning verification remain consumer obligations.
+  rendering with consent facts and approval-matching axioms. `Policy::covers_at`
+  evaluates publication, effective dates, prior approvals during grace periods,
+  and scoped opt-outs at a requested time. Opt-outs now carry a scope; CLIF
+  uses `approval-matches` instead of the former unconditional `covers` relation.
+  Storage, identity, membership, complete evidence and meaning verification
+  remain consumer obligations.
 - Optional `reqif-archive` byte-preserving ReqIFz intake with fixed compressed,
   expanded, per-entry, count and path bounds; rejects duplicate/unsafe paths,
   symlinks, malformed metadata and CRC failures. Streaming rawzip metadata
