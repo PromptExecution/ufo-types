@@ -146,24 +146,33 @@ Enable `consent` for `consent` and `clif`. Policies carry ordered versions,
 review attestations, notice dates, change logs and publisher-supplied meaning
 identities. `Policy::validate` checks review and patch consistency;
 `Policy::validate_record` checks version, publication and permitted scope.
-`effective_date` and `may_opt_out_on` use calendar dates. Use separate policy
+`effective_from` gives the date a version applies within its history. Use separate policy
 identities for distinct consent purposes, including individual-only purposes.
 
-`ConsentHistory` accepts validated records in timestamp order and exposes an
-immutable slice. The application must ensure durable append-only storage,
-verify identities, review and semantic equivalence, retain complete opt-out
-evidence, and check membership. `Policy::covers_at` evaluates supplied records
-and opt-outs at a UTC instant, using the previously effective version during a
-published change's grace period. Group opt-outs apply to the supplied group;
-an approver's individual opt-out also disables their group approval. Opt-outs
-apply across patches of the same major/minor version and remain in effect even
-if a later approval exists. `ConsentRecord::covers` and the exported CLIF
-`approval-matches` relation express only version and scope matching; they do
-not establish present consent. CLIF uses open-world
-semantics; lack of a fact is not proof of its negation. The exporter emits
-facts and forward axioms; callers provide verified membership facts. CLIF
-`Text::render` rejects lexical characters outside the supported subset. It is
-not a CLIF parser or reasoner. No new dependencies are required.
+`ConsentHistory` accepts validated records in timestamp order, rejects ones
+dated after they were received, and exposes an immutable slice. The application
+must ensure durable append-only storage, verify identities, review and semantic
+equivalence, retain complete opt-out evidence, check group membership, and check
+an adult's authority to act for a named subject.
+
+`Policy::covers_at` answers for one subject at an instant:
+
+- The first release applies on publication. A later change applies after 90
+  days, or at once if it improves privacy, but never before an earlier change.
+- An approval of the current or a newer published version counts. An older one
+  counts only if every change since is a privacy improvement.
+- An opt-out withdraws the approvals made up to it. A later explicit approval by
+  the same person restores coverage; a tie goes to the opt-out.
+- A group opt-out reaches that group's approvals only, never another adult's own
+  approval. An individual opt-out reaches everything about its subject.
+- Only adults can approve or opt out.
+
+`ConsentRecord::covers` and the exported CLIF `approval-matches` relation express
+only version and scope matching; they do not establish present consent. The CLIF
+export carries effective dates and opt-outs as facts but does not yet axiomatize
+coverage over time. CLIF uses open-world semantics; lack of a fact is not proof
+of its negation. It is not a CLIF parser or reasoner. No new dependencies are
+required.
 
 ## Revision wire schemas
 

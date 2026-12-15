@@ -33,6 +33,7 @@ fn policy() -> Policy {
 fn record() -> ConsentRecord {
     ConsentRecord {
         person: "adult".into(),
+        subject: None,
         actor: ActorKind::Adult,
         policy: "notice".into(),
         version: Version {
@@ -114,7 +115,9 @@ fn clif_escape_and_export() {
         arguments: vec![Term::String("a'\\b\n".into())],
     };
     assert_eq!(s.to_string(), "(\"p x\" 'a\\'\\\\b\n')");
-    let text = export_clif(&policy(), &[record()]).unwrap().to_string();
+    let text = export_clif(&policy(), &[record()], &[])
+        .unwrap()
+        .to_string();
     assert!(text.contains("consent-record"));
     assert!(text.contains("forall"));
     assert!(text.contains("approval-matches"));
@@ -125,13 +128,14 @@ fn clif_escape_and_export() {
 fn append_only_history_rejects_ineligible_and_backdated_records() {
     let mut history = ConsentHistory::default();
     let r = record();
-    history.append(r.clone()).unwrap();
+    history.append(r.clone(), r.timestamp).unwrap();
     let mut old = r.clone();
     old.timestamp -= chrono::Duration::seconds(1);
-    assert!(history.append(old).is_err());
+    assert!(history.append(old, r.timestamp).is_err());
     let mut child = r;
     child.actor = ActorKind::Child;
-    assert!(history.append(child).is_err());
+    let received = child.timestamp;
+    assert!(history.append(child, received).is_err());
     let json = serde_json::to_string(&history).unwrap();
     assert_eq!(
         serde_json::from_str::<ConsentHistory>(&json).unwrap(),
@@ -146,7 +150,7 @@ fn append_only_history_rejects_ineligible_and_backdated_records() {
 }
 #[test]
 fn clif_data_roundtrip_and_invalid_character() {
-    let text = export_clif(&policy(), &[record()]).unwrap();
+    let text = export_clif(&policy(), &[record()], &[]).unwrap();
     assert_eq!(
         serde_json::from_str::<ufo_types::clif::Text>(&serde_json::to_string(&text).unwrap())
             .unwrap(),
@@ -194,7 +198,6 @@ fn historical_coverage_respects_effective_dates_and_opt_outs() {
             &next.version,
             "other",
             Some("g"),
-            ActorKind::Adult,
             time,
             std::slice::from_ref(&r),
             opt_outs,
@@ -207,6 +210,8 @@ fn historical_coverage_respects_effective_dates_and_opt_outs() {
     let withdrawal = OptOutRecord {
         person: "other".into(),
         policy: "notice".into(),
+        subject: None,
+        actor: ActorKind::Adult,
         version: next.version,
         timestamp: at(3, 1),
         scope: ConsentScope::Individual,
@@ -221,25 +226,9 @@ fn historical_coverage_respects_effective_dates_and_opt_outs() {
     assert!(!query(at(3, 1), &[family_withdrawal]));
     let mut future = r.clone();
     future.timestamp = at(3, 2);
-    assert!(!p.covers_at(
-        &next.version,
-        "other",
-        Some("g"),
-        ActorKind::Adult,
-        at(3, 1),
-        &[future],
-        &[]
-    ));
+    assert!(!p.covers_at(&next.version, "other", Some("g"), at(3, 1), &[future], &[]));
     p.versions[1].privacy_improving = true;
-    assert!(!p.covers_at(
-        &next.version,
-        "other",
-        Some("g"),
-        ActorKind::Adult,
-        at(2, 1),
-        &[r],
-        &[]
-    ));
+    assert!(p.covers_at(&next.version, "other", Some("g"), at(2, 1), &[r], &[]));
 }
 
 #[test]
@@ -260,20 +249,14 @@ fn coverage_rejects_stale_and_withdrawn_approvals_without_rewriting_history() {
     let withdrawal = OptOutRecord {
         person: "adult".into(),
         policy: "notice".into(),
+        subject: None,
+        actor: ActorKind::Adult,
         version: next.version,
         timestamp: instant(3, 1),
-        scope: ConsentScope::Individual,
+        scope: ConsentScope::Group { group: "g".into() },
     };
     let covers = |target, time, records: &[ConsentRecord], outs: &[OptOutRecord]| {
-        p.covers_at(
-            target,
-            "other",
-            Some("g"),
-            ActorKind::Adult,
-            time,
-            records,
-            outs,
-        )
+        p.covers_at(target, "other", Some("g"), time, records, outs)
     };
     assert!(covers(
         &next.version,
