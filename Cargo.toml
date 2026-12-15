@@ -66,6 +66,7 @@ zip = { version = "=2.4.2", default-features = false, features = ["deflate"], op
 rawzip = { version = "=0.5.2", optional = true }
 
 [features]
+consent = []
 sysml = ["dep:sysml-v2-parser"]
 python = ["dep:pyo3", "sysml"]
 statechart = ["dep:scxml"]

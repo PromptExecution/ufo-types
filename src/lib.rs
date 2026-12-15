@@ -155,7 +155,11 @@
 //! - ATO QC 53725 — AU crypto CGT treatment
 
 pub mod capability;
+#[cfg(feature = "consent")]
+pub mod clif;
 pub mod coherence;
+#[cfg(feature = "consent")]
+pub mod consent;
 pub mod dare;
 pub mod data_format;
 pub mod dbt;

@@ -14,6 +14,13 @@ before bumping. See README § "Versioning & stability".
 ## [0.16.0] - Unreleased
 
 ### Added
+- Opt-in `consent` policy/version, adult approval and opt-out records (individual
+  or group, optionally about a named subject), regional levels, history, and
+  reusable CLIF data with consent facts and approval-matching axioms.
+  `Policy::covers_at` evaluates publication, effective dates, approvals across
+  privacy improvements and opt-outs at a requested instant; see the README for
+  the rules. Storage, identity, membership, authority, complete evidence and
+  meaning verification remain consumer obligations.
 - Optional `reqif-archive` byte-preserving ReqIFz intake with fixed compressed,
   expanded, per-entry, count and path bounds; rejects duplicate/unsafe paths,
   symlinks, malformed metadata and CRC failures. Streaming rawzip metadata
