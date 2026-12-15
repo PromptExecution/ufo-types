@@ -89,6 +89,7 @@ fn coverage_requires_adult_and_scope_and_compatible_version() {
     let v = version(1).version;
     assert!(r.covers("notice", &v, "adult", None, ActorKind::Adult));
     assert!(r.covers("notice", &v, "other", Some("g"), ActorKind::Adult));
+    assert!(!r.covers("notice", &v, "", Some("g"), ActorKind::Adult));
     assert!(!r.covers("notice", &v, "other", Some("g"), ActorKind::Child));
     assert!(!r.covers("notice", &v, "other", Some("g"), ActorKind::Device));
     assert!(!r.covers(

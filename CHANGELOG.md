@@ -21,7 +21,8 @@ before bumping. See README § "Versioning & stability".
   and scoped opt-outs at a requested time. Opt-outs now carry a scope; CLIF
   uses `approval-matches` instead of the former unconditional `covers` relation.
   Storage, identity, membership, complete evidence and meaning verification
-  remain consumer obligations.
+  remain consumer obligations. Approval matching requires a nonempty subject
+  identity, including when matching a group approval.
 - Optional `reqif-archive` byte-preserving ReqIFz intake with fixed compressed,
   expanded, per-entry, count and path bounds; rejects duplicate/unsafe paths,
   symlinks, malformed metadata and CRC failures. Streaming rawzip metadata

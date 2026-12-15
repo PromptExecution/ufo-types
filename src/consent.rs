@@ -242,6 +242,7 @@ impl ConsentRecord {
         actor: ActorKind,
     ) -> bool {
         self.validate().is_ok()
+            && !person.is_empty()
             && actor == ActorKind::Adult
             && self.policy == policy
             && self.version.major == version.major
