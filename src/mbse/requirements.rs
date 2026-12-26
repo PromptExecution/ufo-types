@@ -102,6 +102,12 @@ impl RequirementRelationKind {
         Self::Traces,
         Self::AllocatedTo,
     ];
+
+    /// Whether the source depends on the target, as a design does on the
+    /// requirement it satisfies. A change then travels against the arrow.
+    const fn source_depends_on_target(self) -> bool {
+        matches!(self, Self::Satisfies | Self::Verifies | Self::Implements)
+    }
 }
 
 /// The model/version that produced an inferred or proposed relation.
@@ -162,6 +168,25 @@ pub struct RequirementRelation {
 }
 
 impl RequirementRelation {
+    /// The other end, if a change at `node` travels along this edge in
+    /// `direction`: downstream is what must be looked at again.
+    fn neighbor(&self, node: &str, direction: TraversalDirection) -> Option<&String> {
+        let (cause, effect) = if self.kind.source_depends_on_target() {
+            (&self.target, &self.source)
+        } else {
+            (&self.source, &self.target)
+        };
+        match direction {
+            TraversalDirection::Downstream | TraversalDirection::Both if cause == node => {
+                Some(effect)
+            }
+            TraversalDirection::Upstream | TraversalDirection::Both if effect == node => {
+                Some(cause)
+            }
+            _ => None,
+        }
+    }
+
     /// Promote a review-only relation after an explicit human decision.
     pub fn promote(
         &mut self,
@@ -358,14 +383,7 @@ impl RequirementGraph {
                 continue;
             }
             for edge in visible {
-                let neighbor = match request.direction {
-                    TraversalDirection::Downstream if edge.source == node => Some(&edge.target),
-                    TraversalDirection::Upstream if edge.target == node => Some(&edge.source),
-                    TraversalDirection::Both if edge.source == node => Some(&edge.target),
-                    TraversalDirection::Both if edge.target == node => Some(&edge.source),
-                    _ => None,
-                };
-                if let Some(neighbor) = neighbor {
+                if let Some(neighbor) = edge.neighbor(&node, request.direction) {
                     selected.insert(edge.id.clone());
                     if !seen.insert(neighbor.clone()) {
                         if has_path(visible, request.direction, neighbor, &node) {
@@ -658,14 +676,7 @@ fn has_path(
     let mut queue = VecDeque::from([start.to_string()]);
     while let Some(node) = queue.pop_front() {
         for edge in edges {
-            let neighbor = match direction {
-                TraversalDirection::Downstream if edge.source == node => Some(&edge.target),
-                TraversalDirection::Upstream if edge.target == node => Some(&edge.source),
-                TraversalDirection::Both if edge.source == node => Some(&edge.target),
-                TraversalDirection::Both if edge.target == node => Some(&edge.source),
-                _ => None,
-            };
-            if let Some(neighbor) = neighbor {
+            if let Some(neighbor) = edge.neighbor(&node, direction) {
                 if neighbor == target {
                     return true;
                 }
@@ -834,6 +845,47 @@ mod tests {
             .unwrap();
         assert_eq!(result.diagnostics.bounded_at_depth, Some(3));
         assert!(result.diagnostics.cycles.contains(&"cycle".to_string()));
+    }
+
+    #[test]
+    fn impact_of_a_requirement_reaches_what_satisfies_and_verifies_it() {
+        let mut g = graph();
+        g.relations.push(edge(
+            "satisfy",
+            "r3",
+            "r1",
+            RequirementRelationKind::Satisfies,
+            RelationAuthority::Asserted,
+        ));
+        g.relations
+            .retain(|r| r.kind != RequirementRelationKind::Precedes);
+        let impact = |root: &str, direction| {
+            let view = g
+                .view(&ViewRequest {
+                    kind: ViewKind::Impact,
+                    scope: ViewScope::Authoritative,
+                    root_id: Some(root.into()),
+                    max_depth: None,
+                    direction,
+                    confirmed_behaviour: None,
+                })
+                .unwrap();
+            view.graph
+                .relations
+                .into_iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>()
+        };
+        // r1 contains r2, r3 satisfies r1, t1 verifies r2.
+        assert_eq!(
+            impact("r1", TraversalDirection::Downstream),
+            ["contains", "satisfy", "verify"]
+        );
+        assert_eq!(
+            impact("t1", TraversalDirection::Upstream),
+            ["contains", "verify"]
+        );
+        assert!(impact("t1", TraversalDirection::Downstream).is_empty());
     }
 
     #[test]

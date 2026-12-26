@@ -104,6 +104,9 @@ before bumping. See README § "Versioning & stability".
   `Text`, `ReqIF.Description`, `Description`. Both are plain text when the
   attribute is XHTML; `attributes` still holds the original markup, and
   `ReqIF.ForeignID` under the key `reqif.foreignid`.
+- `mbse::requirements`: the impact view now follows `Satisfies`, `Verifies` and
+  `Implements` from the requirement to the design or test that depends on it.
+  Before, `Downstream` from a requirement left them out, and `Upstream` found them.
 
 ## [0.15.0] - 2026-09-19
 
