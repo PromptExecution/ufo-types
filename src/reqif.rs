@@ -34,7 +34,10 @@
 //! `text`/`description` for `text`) rather than from any ReqIF-standard
 //! field, because ReqIF itself has no dedicated title/text elements —
 //! everything beyond `IDENTIFIER`/`LONG-NAME` lives in vendor-defined
-//! attributes.
+//! attributes. The prostep ivip naming convention (`ReqIF.Name`,
+//! `ReqIF.Text`, …) takes precedence over those plain names; see
+//! `STANDARD_TITLE_KEYS` and `TEXT_KEYS`. The source tool's own id,
+//! `ReqIF.ForeignID`, is available as `attributes["reqif.foreignid"]`.
 //!
 //! This is an *adapter* (a one-way lowering from a foreign format this
 //! crate does not own the evolution of), not a [`crate::dialect::Upgrade`]
@@ -44,6 +47,7 @@
 
 use std::collections::BTreeMap;
 
+use quick_xml::{Reader, events::Event};
 use reqrs::ids::{AttributeDefId, EnumValueId, SpecTypeId};
 use reqrs::model::{
     AttributeDefinition, AttributeValue, DataType, ReqIfBundle, SpecObject, SpecRelation, SpecType,
@@ -53,6 +57,19 @@ use crate::mbse::requirements::{
     BaselineIdentity, Provenance, RelationAuthority, Requirement, RequirementError,
     RequirementGraph, RequirementRelation, RequirementRelationKind,
 };
+
+// Reserved attribute names, as `normalize_key` spells them. Source: prostep
+// ivip "ReqIF Implementation Guide" V1.10, section 2.4 "Naming conventions
+// for system attributes" (which asks importers to be forgiving about case):
+// https://www.prostep.org/fileadmin/prod-download/ProSTEP_iViP_ImplementationGuide_ReqIF_V1-10_aw.pdf
+
+/// Title attributes that win over a spec object's `LONG-NAME`, which some
+/// exporters fill with the requirement's id.
+const STANDARD_TITLE_KEYS: &[&str] = &["reqif.name", "reqif.chaptername"];
+/// Title attributes used when there is no `LONG-NAME` either.
+const PLAIN_TITLE_KEYS: &[&str] = &["name", "title", "key"];
+/// Requirement text first, then descriptions; the reserved name leads each pair.
+const TEXT_KEYS: &[&str] = &["reqif.text", "text", "reqif.description", "description"];
 
 /// Caller-supplied identity for the baseline a bundle represents. ReqIF has
 /// no field that maps onto [`BaselineIdentity::revision`] (an "immutable
@@ -264,6 +281,48 @@ fn attribute_value_string(
     }
 }
 
+/// The readable text of an XHTML attribute value: markup dropped, entities
+/// resolved, one line per block element. Returns the value unchanged when it
+/// cannot be read as XML, so no requirement text is lost.
+fn xhtml_to_plain_text(xhtml: &str) -> String {
+    let mut reader = Reader::from_str(xhtml);
+    let mut plain = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Text(text)) => match text.unescape() {
+                // A line break in the source is only a space in XHTML.
+                Ok(text) => plain.push_str(&text.replace(['\r', '\n'], " ")),
+                Err(_) => return xhtml.to_owned(),
+            },
+            Ok(Event::CData(data)) => plain.push_str(&String::from_utf8_lossy(&data)),
+            Ok(Event::Start(tag) | Event::Empty(tag)) => {
+                plain.push_str(xhtml_separator(tag.local_name().as_ref()));
+            }
+            Ok(Event::End(tag)) => plain.push_str(xhtml_separator(tag.local_name().as_ref())),
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => return xhtml.to_owned(),
+        }
+    }
+    plain
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What keeps the text on either side of an XHTML tag apart.
+fn xhtml_separator(tag: &[u8]) -> &'static str {
+    match tag {
+        b"address" | b"blockquote" | b"br" | b"caption" | b"dd" | b"div" | b"dl" | b"dt"
+        | b"h1" | b"h2" | b"h3" | b"h4" | b"h5" | b"h6" | b"hr" | b"li" | b"ol" | b"p" | b"pre"
+        | b"table" | b"tr" | b"ul" => "\n",
+        b"td" | b"th" => " ",
+        _ => "",
+    }
+}
+
 fn spec_object_to_requirement(
     spec_object: &SpecObject,
     attr_def_names: &BTreeMap<AttributeDefId, String>,
@@ -273,9 +332,17 @@ fn spec_object_to_requirement(
     provenance: &Provenance,
 ) -> Requirement {
     let mut attributes = BTreeMap::new();
+    // `title` and `text` are plain; `attributes` keeps XHTML as it arrived.
+    let mut plain_attributes = BTreeMap::new();
     for value in &spec_object.attributes {
         if let Some(key) = attr_def_names.get(value.definition_ref()) {
-            attributes.insert(key.clone(), attribute_value_string(value, enum_value_names));
+            let raw = attribute_value_string(value, enum_value_names);
+            let plain = match value {
+                AttributeValue::Xhtml(_) => xhtml_to_plain_text(&raw),
+                _ => raw.clone(),
+            };
+            attributes.insert(key.clone(), raw);
+            plain_attributes.insert(key.clone(), plain);
         }
     }
 
@@ -293,14 +360,12 @@ fn spec_object_to_requirement(
         }
     }
 
-    let title = spec_object
-        .long_name
-        .clone()
-        .filter(|s| !s.is_empty())
-        .or_else(|| first_non_empty_attribute(&attributes, &["name", "title", "key"]))
+    let title = first_non_empty_attribute(&plain_attributes, STANDARD_TITLE_KEYS)
+        .or_else(|| spec_object.long_name.clone().filter(|s| !s.is_empty()))
+        .or_else(|| first_non_empty_attribute(&plain_attributes, PLAIN_TITLE_KEYS))
         .unwrap_or_else(|| spec_object.identifier.as_str().to_string());
 
-    let text = first_non_empty_attribute(&attributes, &["text", "description"]).unwrap_or_default();
+    let text = first_non_empty_attribute(&plain_attributes, TEXT_KEYS).unwrap_or_default();
 
     Requirement {
         id: spec_object.identifier.as_str().to_string(),
@@ -526,6 +591,151 @@ mod tests {
         let req2 = graph.requirements.iter().find(|r| r.id == "REQ-2").unwrap();
         assert_eq!(req2.title, "Derived encryption");
         assert_eq!(req2.text, "Derived encryption must remain protected.");
+    }
+
+    /// One spec object with no `LONG-NAME`, whose attributes are the given
+    /// `(kind, name, value)` triples: `kind` is `STRING` or `XHTML`.
+    fn single_requirement(attributes: &[(&str, &str, &str)]) -> Requirement {
+        let mut definitions = String::new();
+        let mut values = String::new();
+        for (index, (kind, name, value)) in attributes.iter().enumerate() {
+            definitions.push_str(&format!(
+                r#"<ATTRIBUTE-DEFINITION-{kind} IDENTIFIER="AD-{index}" LONG-NAME="{name}">
+                  <TYPE><DATATYPE-DEFINITION-{kind}-REF>DT-{kind}</DATATYPE-DEFINITION-{kind}-REF></TYPE>
+                </ATTRIBUTE-DEFINITION-{kind}>"#
+            ));
+            let definition = format!(
+                "<DEFINITION><ATTRIBUTE-DEFINITION-{kind}-REF>AD-{index}</ATTRIBUTE-DEFINITION-{kind}-REF></DEFINITION>"
+            );
+            values.push_str(&if *kind == "XHTML" {
+                format!(
+                    "<ATTRIBUTE-VALUE-XHTML>{definition}<THE-VALUE>{value}</THE-VALUE></ATTRIBUTE-VALUE-XHTML>"
+                )
+            } else {
+                format!(
+                    r#"<ATTRIBUTE-VALUE-STRING THE-VALUE="{value}">{definition}</ATTRIBUTE-VALUE-STRING>"#
+                )
+            });
+        }
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<REQ-IF xmlns="http://www.omg.org/spec/ReqIF/20110401/reqif.xsd" xmlns:reqif-xhtml="http://www.w3.org/1999/xhtml">
+  <THE-HEADER><REQ-IF-HEADER IDENTIFIER="STANDARD-NAMES"></REQ-IF-HEADER></THE-HEADER>
+  <CORE-CONTENT>
+    <REQ-IF-CONTENT>
+      <DATATYPES>
+        <DATATYPE-DEFINITION-STRING IDENTIFIER="DT-STRING" LONG-NAME="String"/>
+        <DATATYPE-DEFINITION-XHTML IDENTIFIER="DT-XHTML" LONG-NAME="XHTML"/>
+      </DATATYPES>
+      <SPEC-TYPES>
+        <SPEC-OBJECT-TYPE IDENTIFIER="ST-REQUIREMENT" LONG-NAME="Requirement">
+          <SPEC-ATTRIBUTES>{definitions}</SPEC-ATTRIBUTES>
+        </SPEC-OBJECT-TYPE>
+      </SPEC-TYPES>
+      <SPEC-OBJECTS>
+        <SPEC-OBJECT IDENTIFIER="REQ-1">
+          <TYPE><SPEC-OBJECT-TYPE-REF>ST-REQUIREMENT</SPEC-OBJECT-TYPE-REF></TYPE>
+          <VALUES>{values}</VALUES>
+        </SPEC-OBJECT>
+      </SPEC-OBJECTS>
+    </REQ-IF-CONTENT>
+  </CORE-CONTENT>
+</REQ-IF>"#
+        );
+        parse_and_lower(xml.as_bytes(), &config())
+            .unwrap()
+            .requirements
+            .remove(0)
+    }
+
+    #[test]
+    fn maps_standard_reqif_attribute_names_to_title_and_text() {
+        let req = single_requirement(&[
+            ("STRING", "ReqIF.ForeignID", "PUMP-7"),
+            ("STRING", "ReqIF.Name", "Pump cut-off"),
+            ("STRING", "ReqIF.Text", "The pump shall stop when dry."),
+        ]);
+        assert_eq!(req.title, "Pump cut-off");
+        assert_eq!(req.text, "The pump shall stop when dry.");
+        assert_eq!(
+            req.attributes.get("reqif.foreignid").map(String::as_str),
+            Some("PUMP-7")
+        );
+    }
+
+    #[test]
+    fn standard_attribute_names_win_over_the_plain_names() {
+        let req = single_requirement(&[
+            ("STRING", "Name", "plain name"),
+            ("STRING", "Text", "plain text"),
+            ("STRING", "Description", "plain description"),
+            ("STRING", "ReqIF.Description", "standard description"),
+            ("STRING", "ReqIF.ChapterName", "standard chapter"),
+            ("STRING", "ReqIF.Name", "standard name"),
+            ("STRING", "ReqIF.Text", "standard text"),
+        ]);
+        assert_eq!(req.title, "standard name");
+        assert_eq!(req.text, "standard text");
+    }
+
+    #[test]
+    fn standard_name_wins_over_long_name_and_long_name_over_the_plain_names() {
+        let title = |xml: &str| {
+            let graph = parse_and_lower(xml.as_bytes(), &config()).unwrap();
+            graph.requirements[0].title.clone()
+        };
+        // In FIXTURE, REQ-1 has both a LONG-NAME and a `Key` value, ENC-001.
+        assert_eq!(title(FIXTURE), "Encryption at rest");
+        assert_eq!(
+            title(&FIXTURE.replace(r#"LONG-NAME="Key""#, r#"LONG-NAME="ReqIF.Name""#)),
+            "ENC-001"
+        );
+    }
+
+    #[test]
+    fn requirement_text_wins_over_any_description() {
+        let req = single_requirement(&[
+            ("STRING", "ReqIF.Description", "standard description"),
+            ("STRING", "Text", "plain text"),
+        ]);
+        assert_eq!(req.text, "plain text");
+    }
+
+    #[test]
+    fn falls_back_to_chapter_name_and_description_when_name_and_text_are_empty() {
+        let req = single_requirement(&[
+            ("XHTML", "ReqIF.Name", "<reqif-xhtml:div/>"),
+            ("STRING", "ReqIF.ChapterName", "Pump safety"),
+            ("XHTML", "ReqIF.Text", "<reqif-xhtml:div/>"),
+            ("STRING", "ReqIF.Description", "About the pump."),
+        ]);
+        assert_eq!(req.title, "Pump safety");
+        assert_eq!(req.text, "About the pump.");
+    }
+
+    #[test]
+    fn xhtml_title_and_text_are_plain_while_attributes_keep_the_markup() {
+        let markup = "<reqif-xhtml:div><reqif-xhtml:p>Stop <reqif-xhtml:b>with</reqif-xhtml:b>in\n   5&#160;s if p &lt; 2.</reqif-xhtml:p><reqif-xhtml:ul><reqif-xhtml:li>one</reqif-xhtml:li><reqif-xhtml:li>two<reqif-xhtml:br/>lines</reqif-xhtml:li></reqif-xhtml:ul></reqif-xhtml:div>";
+        let req = single_requirement(&[
+            (
+                "XHTML",
+                "ReqIF.Name",
+                "<reqif-xhtml:div>Pump cut-off</reqif-xhtml:div>",
+            ),
+            ("XHTML", "ReqIF.Text", markup),
+        ]);
+        assert_eq!(req.title, "Pump cut-off");
+        assert_eq!(req.text, "Stop within 5 s if p < 2.\none\ntwo\nlines");
+        assert_eq!(
+            req.attributes.get("reqif.text").map(String::as_str),
+            Some(markup)
+        );
+    }
+
+    #[test]
+    fn string_text_that_looks_like_markup_is_left_alone() {
+        let req = single_requirement(&[("STRING", "ReqIF.Text", "Emit &lt;b&gt;OK&lt;/b&gt;.")]);
+        assert_eq!(req.text, "Emit <b>OK</b>.");
     }
 
     #[test]

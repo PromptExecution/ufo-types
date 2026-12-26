@@ -58,6 +58,9 @@ scxml = { version = "=0.2.2", optional = true }
 # default feature set. Consumers that want ReqIF ingestion opt in with
 # `features = ["reqif"]`; kr0ki-core does.
 reqrs = { version = "0.2.2", optional = true }
+# Reads XHTML attribute values, which `reqrs` hands over as raw markup. The
+# version `reqrs` itself uses, so this adds no crate to the build.
+quick-xml = { version = "0.36", optional = true }
 sha2 = { version = "0.10", optional = true }
 bigdecimal = { version = "0.4", optional = true }
 oxiri = { version = "0.2.11", optional = true }
@@ -71,7 +74,7 @@ sysml = ["dep:sysml-v2-parser"]
 python = ["dep:pyo3", "sysml"]
 statechart = ["dep:scxml"]
 keyring = ["dep:keyring"]
-reqif = ["dep:reqrs"]
+reqif = ["dep:reqrs", "dep:quick-xml"]
 reqif-archive = ["reqif", "revision", "dep:zip", "dep:rawzip"]
 revision = ["dep:sha2", "dep:bigdecimal", "dep:oxiri", "dep:oxilangtag"]
 
