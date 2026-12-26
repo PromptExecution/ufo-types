@@ -96,6 +96,15 @@ before bumping. See README § "Versioning & stability".
 - `model_edit`: `ModelEdit::{HasA, IsA}` — qualified-name-addressed incremental
   edits (the SysMD notebook `hasA`/`isA` triple dialect), parse + print only.
 
+### Fixed
+- `reqif`: requirements that use the prostep ivip reserved attribute names
+  (`ReqIF.Text`, `ReqIF.Name`, …) no longer import with an empty `text`.
+  `title` is now the first non-empty of `ReqIF.Name`, `ReqIF.ChapterName`, the
+  spec object's `LONG-NAME`, `Name`, `Title`, `Key`; `text` of `ReqIF.Text`,
+  `Text`, `ReqIF.Description`, `Description`. Both are plain text when the
+  attribute is XHTML; `attributes` still holds the original markup, and
+  `ReqIF.ForeignID` under the key `reqif.foreignid`.
+
 ## [0.15.0] - 2026-09-19
 
 ### Added
